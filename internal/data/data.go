@@ -395,8 +395,8 @@ func (t *Mongo) Write(ctx context.Context, raws []bson.Raw, counter *Counter) (o
 			err = e
 			return
 		}
-		counter.C.Add(result.InsertedCount)
-		counter.U.Add(result.UpsertedCount)
+		counter.C.Add(result.UpsertedCount)
+		counter.U.Add(result.ModifiedCount)
 
 	case "ignore": // 主键冲突时跳过
 		opts.SetOrdered(false)

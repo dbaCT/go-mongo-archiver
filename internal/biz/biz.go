@@ -49,7 +49,7 @@ func Run(ctx context.Context, flags *config.Flags) (err error) {
 		for {
 			select {
 			case <-ticker.C:
-				log.Info("in progress", "database", flags.Source.Database, "collection", flags.Source.Collection, "C", counter.C.Load(), "R", counter.R.Load(), "U", counter.U.Load(), "D", counter.D.Load())
+				log.Info("in progress", "database", flags.Source.Database, "collection", flags.Source.Collection, "srcSelects", counter.R.Load(), "tgtInserts", counter.C.Load(), "tgtUpdates", counter.U.Load(), "srcDeletes", counter.D.Load())
 			case <-ctx.Done():
 				return
 			}
@@ -62,7 +62,7 @@ func Run(ctx context.Context, flags *config.Flags) (err error) {
 		if err != nil {
 			return
 		}
-		log.Info(message, "database", flags.Source.Database, "collection", flags.Source.Collection, "C", counter.C.Load(), "R", counter.R.Load(), "U", counter.U.Load(), "D", counter.D.Load())
+		log.Info(message, "database", flags.Source.Database, "collection", flags.Source.Collection, "srcSelects", counter.R.Load(), "tgtInserts", counter.C.Load(), "tgtUpdates", counter.U.Load(), "srcDeletes", counter.D.Load())
 	}()
 
 loop:
