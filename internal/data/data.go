@@ -13,8 +13,6 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
-	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
-	"go.mongodb.org/mongo-driver/v2/mongo/writeconcern"
 )
 
 const (
@@ -39,44 +37,19 @@ func init() {
 	markD = bson.M{"appName": appName, "timestamp": time.Now().UnixMilli()}
 }
 
-func newMongoClient(ctx context.Context, hosts []string, username string, password string, authDB string) (client *mongo.Client, err error) {
-	credential := options.Credential{
-		AuthSource: authDB,
-		Username:   username,
-		Password:   password,
-	}
-	clientOptions := options.Client()
-	clientOptions.SetHosts(hosts)
-	clientOptions.SetAuth(credential)
-	clientOptions.SetMaxPoolSize(2)
-	clientOptions.SetMinPoolSize(2)
-	clientOptions.SetConnectTimeout(3 * time.Second)
-	clientOptions.SetAppName(appName)
-	clientOptions.SetReadPreference(readpref.PrimaryPreferred())
-	clientOptions.SetWriteConcern(writeconcern.Majority())
-	if client, err = mongo.Connect(clientOptions); err != nil {
-		return
-	}
-	ctxTimeout, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	err = client.Ping(ctxTimeout, nil)
-	return
-}
-
 type Source interface {
-	CheckMark(ctx context.Context) (exists bool, err error)
+	ChkMark(ctx context.Context) (exists bool, err error)
 	Find(ctx context.Context, counter *Counter) (raws []bson.Raw, empty bool, err error)
 	Delete(ctx context.Context, oids []bson.ObjectID, counter *Counter) (err error)
 	Close(ctx context.Context)
 }
 
-func NewSource(ctx context.Context, config config.Source, workMode string) (source Source, err error) {
-	client, e := newMongoClient(ctx, config.Hosts, config.Username, config.Password, config.AuthDB)
+func NewSource(config config.Source, workMode string) (source Source, err error) {
+	client, e := mongo.Connect(options.Client().ApplyURI(config.URI))
 	if e != nil {
 		err = e
 		return
 	}
-	collection := client.Database(config.Database).Collection(config.Collection)
 
 	findOpts := options.Find()
 	findOpts.SetLimit(config.Limit)
@@ -86,46 +59,48 @@ func NewSource(ctx context.Context, config config.Source, workMode string) (sour
 		findOpts.SetProjection(bson.M{"_id": 1})
 		source = &DocDelete{
 			client:      client,
-			collection:  collection,
+			database:    config.Database,
+			collection:  config.Collection,
 			filter:      config.Filter,
 			findOptions: findOpts,
 		}
+		return
 	case "archive":
 		if config.Delete {
 			source = &DocDelete{
 				client:      client,
 				database:    config.Database,
-				collection:  collection,
+				collection:  config.Collection,
 				filter:      config.Filter,
 				findOptions: findOpts,
 			}
-		} else {
-			findOpts.SetSort(bson.M{"_id": 1})
-			source = &DocRemain{
-				client:      client,
-				database:    config.Database,
-				collection:  collection,
-				filter:      config.Filter,
-				findOptions: findOpts,
-				lastOID:     bson.ObjectID{},
-			}
+			return
 		}
+		findOpts.SetSort(bson.M{"_id": 1})
+		source = &DocRemain{
+			client:      client,
+			database:    config.Database,
+			collection:  config.Collection,
+			filter:      config.Filter,
+			findOptions: findOpts,
+			lastOID:     bson.ObjectID{},
+		}
+		return
 	default:
 		err = errors.New("invalid work mode")
+		return
 	}
-
-	return
 }
 
 type DocDelete struct {
 	client      *mongo.Client
 	database    string
-	collection  *mongo.Collection
+	collection  string
 	filter      bson.M
 	findOptions *options.FindOptionsBuilder
 }
 
-func (s *DocDelete) CheckMark(ctx context.Context) (exists bool, err error) {
+func (s *DocDelete) ChkMark(ctx context.Context) (exists bool, err error) {
 	collection := s.client.Database(s.database).Collection(markCollection)
 	count, e := collection.CountDocuments(ctx, markD)
 	if e != nil {
@@ -139,7 +114,7 @@ func (s *DocDelete) CheckMark(ctx context.Context) (exists bool, err error) {
 }
 
 func (s *DocDelete) Find(ctx context.Context, counter *Counter) (raws []bson.Raw, empty bool, err error) {
-	cursor, e := s.collection.Find(ctx, s.filter, s.findOptions)
+	cursor, e := s.client.Database(s.database).Collection(s.collection).Find(ctx, s.filter, s.findOptions)
 	if e != nil {
 		err = e
 		return
@@ -161,7 +136,7 @@ func (s *DocDelete) Find(ctx context.Context, counter *Counter) (raws []bson.Raw
 }
 
 func (s *DocDelete) Delete(ctx context.Context, oids []bson.ObjectID, counter *Counter) (err error) {
-	result, e := s.collection.DeleteMany(ctx, bson.M{"_id": bson.M{"$in": oids}})
+	result, e := s.client.Database(s.database).Collection(s.collection).DeleteMany(ctx, bson.M{"_id": bson.M{"$in": oids}})
 	if e != nil {
 		err = e
 		return
@@ -179,13 +154,13 @@ func (s *DocDelete) Close(ctx context.Context) {
 type DocRemain struct {
 	client      *mongo.Client
 	database    string
-	collection  *mongo.Collection
+	collection  string
 	filter      bson.M
 	findOptions *options.FindOptionsBuilder
 	lastOID     bson.ObjectID
 }
 
-func (s *DocRemain) CheckMark(ctx context.Context) (exists bool, err error) {
+func (s *DocRemain) ChkMark(ctx context.Context) (exists bool, err error) {
 	collection := s.client.Database(s.database).Collection(markCollection)
 	count, e := collection.CountDocuments(ctx, markD)
 	if e != nil {
@@ -210,7 +185,7 @@ func (s *DocRemain) Find(ctx context.Context, counter *Counter) (raws []bson.Raw
 		}
 	}
 
-	cursor, e1 := s.collection.Find(ctx, filter, s.findOptions)
+	cursor, e1 := s.client.Database(s.database).Collection(s.collection).Find(ctx, filter, s.findOptions)
 	if e1 != nil {
 		err = e1
 		return
@@ -249,15 +224,17 @@ func (s *DocRemain) Close(ctx context.Context) {
 }
 
 type Target interface {
-	InsertMark(ctx context.Context) (err error)
+	GenMark(ctx context.Context) (err error)
 	Write(ctx context.Context, raws []bson.Raw, counter *Counter) (oids []bson.ObjectID, err error)
 	Close(ctx context.Context)
 }
 
-func NewTarget(ctx context.Context, config config.Target, workMode string) (target Target, err error) {
+func NewTarget(config config.Target, workMode string) (target Target, err error) {
 	switch workMode {
 	case "clean":
 		target = &Noop{}
+		return
+
 	case "archive":
 		switch config.Type {
 		case "file":
@@ -283,30 +260,31 @@ func NewTarget(ctx context.Context, config config.Target, workMode string) (targ
 				file:    file,
 				encoder: bson.NewEncoder(valueWriter),
 			}
+			return
 
 		case "mongo":
-			client, e := newMongoClient(ctx, config.Hosts, config.Username, config.Password, config.AuthDB)
+			client, e := mongo.Connect(options.Client().ApplyURI(config.URI))
 			if e != nil {
 				err = e
 				return
 			}
-			collection := client.Database(config.Database).Collection(config.Collection)
 			target = &Mongo{
 				client:     client,
-				collection: collection,
 				database:   config.Database,
+				collection: config.Collection,
 				writeMode:  config.WriteMode,
 			}
+			return
 
 		default:
 			err = errors.New("invalid target type")
+			return
 		}
 
 	default:
 		err = errors.New("invalid work mode")
+		return
 	}
-
-	return
 }
 
 type File struct {
@@ -314,7 +292,7 @@ type File struct {
 	encoder *bson.Encoder
 }
 
-func (t *File) InsertMark(_ context.Context) (_ error) {
+func (t *File) GenMark(_ context.Context) (_ error) {
 	return
 }
 
@@ -341,12 +319,12 @@ func (t *File) Close(_ context.Context) {
 
 type Mongo struct {
 	client     *mongo.Client
-	collection *mongo.Collection
 	database   string
+	collection string
 	writeMode  string
 }
 
-func (t *Mongo) InsertMark(ctx context.Context) (err error) {
+func (t *Mongo) GenMark(ctx context.Context) (err error) {
 	collection := t.client.Database(t.database).Collection(markCollection)
 	opts := options.UpdateOne().SetUpsert(true)
 	_, err = collection.UpdateOne(ctx, markF, bson.M{"$set": markD}, opts)
@@ -378,10 +356,11 @@ func (t *Mongo) Write(ctx context.Context, raws []bson.Raw, counter *Counter) (o
 		}
 	}
 
+	collection := t.client.Database(t.database).Collection(t.collection)
 	switch t.writeMode {
 	case "insert": // 直接插入，任何报错就退出
 		opts.SetOrdered(true)
-		result, e := t.collection.BulkWrite(ctx, models, opts)
+		result, e := collection.BulkWrite(ctx, models, opts)
 		if e != nil {
 			err = e
 			return
@@ -390,7 +369,7 @@ func (t *Mongo) Write(ctx context.Context, raws []bson.Raw, counter *Counter) (o
 
 	case "upsert": // 按主键判断，有则更新，无则插入
 		opts.SetOrdered(false)
-		result, e := t.collection.BulkWrite(ctx, models, opts)
+		result, e := collection.BulkWrite(ctx, models, opts)
 		if e != nil {
 			err = e
 			return
@@ -400,7 +379,7 @@ func (t *Mongo) Write(ctx context.Context, raws []bson.Raw, counter *Counter) (o
 
 	case "ignore": // 主键冲突时跳过
 		opts.SetOrdered(false)
-		result, e := t.collection.BulkWrite(ctx, models, opts)
+		result, e := collection.BulkWrite(ctx, models, opts)
 		if e == nil {
 			counter.C.Add(result.InsertedCount)
 			return
@@ -437,7 +416,7 @@ func (t *Mongo) Close(ctx context.Context) {
 
 type Noop struct{}
 
-func (t *Noop) InsertMark(_ context.Context) (_ error) {
+func (t *Noop) GenMark(_ context.Context) (_ error) {
 	return
 }
 

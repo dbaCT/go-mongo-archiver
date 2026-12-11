@@ -4,7 +4,6 @@ import (
 	"errors"
 	"flag"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -17,20 +16,14 @@ type Target struct {
 	FileName string
 	Format   string
 
-	Hosts      []string
-	Username   string
-	Password   string
-	AuthDB     string
+	URI        string
 	Database   string
 	Collection string
 	WriteMode  string
 }
 
 type Source struct {
-	Hosts      []string
-	Username   string
-	Password   string
-	AuthDB     string
+	URI        string
 	Database   string
 	Collection string
 	Filter     bson.M
@@ -50,10 +43,7 @@ type Flags struct {
 func New() (flags *Flags, err error) {
 	flags = new(Flags)
 
-	srcHostList := flag.String("srcHosts", "", "comma-separated list of host:port addresses to connect to")
-	srcUsername := flag.String("srcUsername", "", "username for authentication")
-	srcPassword := flag.String("srcPassword", "", "password for authentication")
-	srcAuthDB := flag.String("srcAuthDB", "admin", "database that holds the user's credentials")
+	srcURI := flag.String("srcURI", "", "MongoDB URI connection string")
 	srcDatabase := flag.String("srcDatabase", "", "database to use")
 	srcCollection := flag.String("srcCollection", "", "collection to use")
 	srcQuery := flag.String("srcQuery", "{}", "query filter, as a v2 Extended JSON string")
@@ -73,29 +63,19 @@ func New() (flags *Flags, err error) {
 	tgtFormat := flag.String("tgtFormat", "bson", "output file format: json or bson (ineffective in clean mode)")
 
 	// tgtType = mongo
-	tgtHostList := flag.String("tgtHosts", "", "comma-separated list of host:port addresses to connect to")
-	tgtUsername := flag.String("tgtUsername", "", "username for authentication")
-	tgtPassword := flag.String("tgtPassword", "", "password for authentication")
-	tgtAuthDB := flag.String("tgtAuthDB", "admin", "database that holds the user's credentials")
-	tgtDatabase := flag.String("tgtDatabase", "", "database to use")
-	tgtCollection := flag.String("tgtCollection", "", "collection to use")
+	tgtURI := flag.String("tgtURI", "", "MongoDB URI connection string")
+	tgtDatabase := flag.String("tgtDatabase", "", "database to use, default same as --srcDatabase")
+	tgtCollection := flag.String("tgtCollection", "", "collection to use, default same as --srcCollection")
 	tgtWriteMode := flag.String("tgtWriteMode", "insert", "write mode: insert, upsert or ignore")
 
 	flag.Parse()
 
 	var src Source
-	for host := range strings.SplitSeq(strings.TrimSpace(*srcHostList), ",") {
-		if host == "" {
-			err = errors.New("--srcHosts item cannot be blank")
-			return
-		}
-		src.Hosts = append(src.Hosts, strings.TrimSpace(host))
-	}
-	if *srcAuthDB == "" {
-		err = errors.New("--srcAuthDB is required")
+	if *srcURI == "" {
+		err = errors.New("--srcURI is required")
 		return
 	}
-	src.AuthDB = *srcAuthDB
+	src.URI = *srcURI
 	if *srcDatabase == "" {
 		err = errors.New("--srcDatabase is required")
 		return
@@ -122,37 +102,23 @@ func New() (flags *Flags, err error) {
 	src.Limit = *srcLimit
 	src.Delete = *srcDelete
 
-	src.Username = *srcUsername
-	src.Password = *srcPassword
-
 	var tgt Target
 	switch *workMode {
 	case "archive":
 		switch *tgtType {
 		case "mongo":
-			for host := range strings.SplitSeq(strings.TrimSpace(*tgtHostList), ",") {
-				if host == "" {
-					err = errors.New("--tgtHosts item cannot be blank while workMode is archive and tgtType is mongo")
-					return
-				}
-				tgt.Hosts = append(tgt.Hosts, strings.TrimSpace(host))
-			}
-
-			if *tgtAuthDB == "" {
-				err = errors.New("--tgtAuthDB is required while workMode is archive and tgtType is mongo")
+			if *tgtURI == "" {
+				err = errors.New("--tgtURI is required while workMode is archive and tgtType is mongo")
 				return
 			}
-			tgt.AuthDB = *tgtAuthDB
-			if *tgtDatabase == "" {
-				err = errors.New("--tgtDatabase is required while workMode is archive and tgtType is mongo")
-				return
+			tgt.Database = src.Database
+			if *tgtDatabase != "" {
+				tgt.Database = *tgtDatabase
 			}
-			tgt.Database = *tgtDatabase
+			tgt.Collection = src.Collection
 			if *tgtCollection == "" {
-				err = errors.New("--tgtCollection is required while workMode is archive and tgtType is mongo")
-				return
+				tgt.Collection = *tgtCollection
 			}
-			tgt.Collection = *tgtCollection
 
 			switch *tgtWriteMode {
 			case "insert", "upsert", "ignore":
@@ -161,9 +127,6 @@ func New() (flags *Flags, err error) {
 				return
 			}
 			tgt.WriteMode = *tgtWriteMode
-
-			tgt.Username = *tgtUsername
-			tgt.Password = *tgtPassword
 
 		case "file":
 			if *tgtPath == "" {

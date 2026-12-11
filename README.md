@@ -1,13 +1,13 @@
 # go-mongo-archiver
 
-`Golang` 实现的 MongoDB 数据归档工具，提供两种工作模式：
+`Golang` 实现的 `MongoDB` 数据归档工具，提供两种工作模式：
 
-- **archive**：按查询条件，从源端读出数据，写入目标（本地文件或 MongoDB 数据库）
-- **clean**：按查询条件，从源端删除无用数据（无目标端，仅清理）。
+- **archive**：数据归档，目标端支持本地文件或 `MongoDB` 数据库
+- **clean**：数据清理
 
 ## 编译
 
-```
+```bash
 git clone https://github.com/dbaCT/go-mongo-archiver.git
 cd go-mongo-archiver/cmd/archiver/
 go build -o go-mongo-archiver
@@ -25,26 +25,28 @@ go build -o go-mongo-archiver
 
 ```bash
 ./go-mongo-archiver \
-  --srcHosts "10.0.0.1:27017,10.0.0.2:27017,10.0.0.3:27017" \
-  --srcUsername archiver --srcPassword '******' \
-  --srcDatabase dbName --srcCollection colName \
+  --srcURI 'mongodb://username:password@10.0.0.1:27017,10.0.0.2:27017,10.0.0.3:27017/admin?replicaSet=testRS&connectTimeoutMS=3000' \
+  --srcDatabase dbName \
+  --srcCollection colName \
   --srcQuery '{"createTime":{"$lt":{"$date":"2026-01-01T00:00:00.000Z"}}}' \
-  --tgtType file --tgtPath /data/archive --tgtFormat bson \
+  --tgtType file \
+  --tgtPath /data/archive \
+  --tgtFormat bson \
   --srcDelete
 ```
 
-### 2. 归档到另一个 MongoDB 集群（不删源数据）
+### 2. 归档到 `MongoDB` 集群（不删源数据）
 
 ```bash
 ./go-mongo-archiver \
-  --srcHosts "10.0.0.1:27017,10.0.0.2:27017,10.0.0.3:27017" \
-  --srcUsername archiver --srcPassword '******' \
-  --srcDatabase dbName --srcCollection colName \
+  --srcURI 'mongodb://username:password@10.0.0.1:27017,10.0.0.2:27017,10.0.0.3:27017/admin?readPreference=secondary' \
+  --srcDatabase dbName \
+  --srcCollection colName \
   --srcQuery '{"createTime":{"$lt":{"$date":"2026-01-01T00:00:00.000Z"}}}' \
   --tgtType mongo \
-  --tgtHosts "10.0.0.4:27017,10.0.0.5:27017,10.0.0.6:27017" \
-  --tgtUsername archiver --tgtPassword '******' \
-  --tgtDatabase dbName --tgtCollection colName \
+  --tgtURI 'mongodb://username:password@10.0.0.4:27017,10.0.0.5:27017,10.0.0.6:27017/admin?w=majority' \
+  --tgtDatabase dbName \
+  --tgtCollection colName \
   --tgtWriteMode upsert
 ```
 
@@ -52,11 +54,13 @@ go build -o go-mongo-archiver
 
 ```bash
 ./go-mongo-archiver \
-  --workMode clean \
-  --srcHosts "10.0.0.1:27017" --srcUsername cleaner --srcPassword '******' \
-  --srcDatabase logs --srcCollection events \
+  --srcURI 'mongodb://10.0.0.1:27017' \
+  --srcDatabase logs \
+  --srcCollection events \
   --srcQuery '{"status":"expired"}' \
-  --srcLimit 1000 --sleep 200ms
+  --workMode clean \
+  --srcLimit 1000 \
+  --sleep 200ms
 ```
 
 ## 参数说明
@@ -74,14 +78,11 @@ go build -o go-mongo-archiver
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `--srcHosts` |  | 逗号分隔的 `host:port` 列表 |
-| `--srcUsername` |  | 源端账号|
-| `--srcPassword` |         | 源端密码           |
-| `--srcAuthDB` | `admin` | 认证库 |
+| `--srcURI` |  | 符合 `MongoDB` 规范的连接字符串 |
 | `--srcDatabase` |  | 源端库名 |
 | `--srcCollection` |  | 源端集合名 |
 | `--srcQuery` | `{}` | 查询条件（`Extended JSON` 字符串）|
-| `--srcLimit` | `500` | 每批处理的文档数（>0） |
+| `--srcLimit` | `500` | 每批处理的文档数|
 | `--srcDelete` | `false` | 是否删除源集合中的文档，仅 `archive` 模式有效 |
 
 ### 目标端（仅 archive 模式）
@@ -89,15 +90,12 @@ go build -o go-mongo-archiver
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `--tgtType` | `file` | `file` 或 `mongo` |
-| `--tgtPath` | `.` | file 模式：输出根目录 |
-| `--tgtFormat` | `bson` | file 模式：`bson` 或 `json`|
-| `--tgtHosts` |  | mongo 模式：参考源端对应参数 |
-| `--tgtUsername` |  | mongo 模式：参考源端对应参数 |
-| `--tgtPassword` |  | mongo 模式：参考源端对应参数 |
-| `--tgtAuthDB` | `admin` | mongo 模式：参考源端对应参数 |
-| `--tgtDatabase` |  | mongo 模式：参考源端对应参数 |
-| `--tgtCollection` |  | mongo 模式：参考源端对应参数 |
-| `--tgtWriteMode` | `insert` | mongo 模式：写入策略，见下表 |
+| `--tgtPath` | `.` | `file` 模式：输出根目录 |
+| `--tgtFormat` | `bson` | `file` 模式：`bson` 或 `json`|
+| `--tgtURI` |  | `mongo` 模式：参考源端对应参数 |
+| `--tgtDatabase` | 源端库名 | `mongo` 模式：参考源端对应参数 |
+| `--tgtCollection` | 源端集合名 | `mongo` 模式：参考源端对应参数 |
+| `--tgtWriteMode` | `insert` | `mongo` 模式：写入策略，见下表 |
 
 **tgtWriteMode：**
 

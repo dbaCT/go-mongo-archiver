@@ -12,14 +12,14 @@ import (
 )
 
 func Run(ctx context.Context, flags *config.Flags) (err error) {
-	source, e1 := data.NewSource(ctx, flags.Source, flags.WorkMode)
+	source, e1 := data.NewSource(flags.Source, flags.WorkMode)
 	if e1 != nil {
 		err = e1
 		return
 	}
 	defer source.Close(ctx)
 
-	target, e2 := data.NewTarget(ctx, flags.Target, flags.WorkMode)
+	target, e2 := data.NewTarget(flags.Target, flags.WorkMode)
 	if e2 != nil {
 		err = e2
 		return
@@ -27,10 +27,10 @@ func Run(ctx context.Context, flags *config.Flags) (err error) {
 	defer target.Close(ctx)
 
 	if flags.Source.Database == flags.Target.Database && flags.Source.Collection == flags.Target.Collection {
-		if err = target.InsertMark(ctx); err != nil {
+		if err = target.GenMark(ctx); err != nil {
 			return
 		}
-		exists, e := source.CheckMark(ctx)
+		exists, e := source.ChkMark(ctx)
 		if e != nil {
 			err = e
 			return
